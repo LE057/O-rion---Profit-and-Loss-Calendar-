@@ -10,13 +10,12 @@ This is a desktop app coded in Python using the Tkinter library that helps trade
 - Click on any date to enter the days profit or loss (positive or negative)
 - Add a ticker, comma-separated tags, and a note to each date; dates with details show an asterisk
 - Use the bottom-right Trade button to enter a stock or common crypto ticker/name and open its Robinhood page, or open a ticker's TradingView chart from the date editor
+- View the high-resolution P&L graph beside the calendar, with readable date ticks, theme-aware styling, and equity-curve/daily plus month/all-time views
 - Each box that has a value will either be colored in with green or red
   - Green = Profits
   - Red = Losses
   - Gray = no p&l logged
-- Displays win rate and average p&l for the days logged in the month so far.
-  - Win rate is calculated by the amount of winning days divided by the total about of traded days for the month
-  - Average p&l is the overall average across all traded days for the month with wins and losses combined
+- Displays trading stats above the calendar; switch between the selected month and all-time stats
  - Data is saved to local pnl_data.json file
    
 # Requirements

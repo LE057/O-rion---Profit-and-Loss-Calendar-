@@ -1,6 +1,6 @@
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk, filedialog
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import calendar
 import json
 import csv
@@ -172,8 +172,8 @@ class PnLCalendar:
     def __init__(self, root):
         self.root = root
         self.root.title("P&L Calendar")
-        self.root.geometry("900x650")
-        self.root.minsize(600, 450)
+        self.root.geometry("1280x760")
+        self.root.minsize(1000, 550)
         self.today = date.today()           # Get today's date
         self.cur_year = self.today.year     # Current year and month viewed
         self.cur_month = self.today.month
@@ -199,33 +199,122 @@ class PnLCalendar:
         tk.Button(self.header, text="Clear Month", command=self.clear_month).pack(side="right", padx=10)
         tk.Button(self.header, text="Today" , command=self.go_today).pack(side="left", padx=10)
 
-        self.grid_frame = tk.Frame(root)        # Build the calendar grid frame
-        self.grid_frame.pack(padx=10, pady=10, fill="both", expand=True) # Configure the grid frame to expand and fill the available space
+        self.main_frame = tk.Frame(root)
+        self.main_frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+
+        self.graph_panel = tk.Frame(self.main_frame, width=410)
+        self.graph_panel.pack(side="left", fill="both", padx=(0, 10))
+        self.graph_panel.pack_propagate(False)
+        tk.Label(
+            self.graph_panel,
+            text="P&L Graph",
+            font=("Arial", 11, "bold"),
+        ).pack(anchor="w", pady=(4, 6))
+        self.graph_view = tk.StringVar(value="curve")
+        self.graph_scope = tk.StringVar(value="month")
+        graph_controls = tk.Frame(self.graph_panel)
+        graph_controls.pack(fill="x", pady=(0, 4))
+        tk.Radiobutton(
+            graph_controls,
+            text="Curve",
+            variable=self.graph_view,
+            value="curve",
+            command=self.update_graph,
+        ).pack(side="left")
+        tk.Radiobutton(
+            graph_controls,
+            text="Daily",
+            variable=self.graph_view,
+            value="bars",
+            command=self.update_graph,
+        ).pack(side="left", padx=(0, 8))
+        tk.Radiobutton(
+            graph_controls,
+            text="Month",
+            variable=self.graph_scope,
+            value="month",
+            command=self.update_graph,
+        ).pack(side="left")
+        tk.Radiobutton(
+            graph_controls,
+            text="All",
+            variable=self.graph_scope,
+            value="all",
+            command=self.update_graph,
+        ).pack(side="left")
+        self.graph_figure = Figure(figsize=(4.1, 5.2), dpi=120)
+        self.graph_axis = self.graph_figure.add_subplot(111)
+        self.graph_canvas = FigureCanvasTkAgg(
+            self.graph_figure,
+            master=self.graph_panel,
+        )
+        self.graph_canvas.get_tk_widget().pack(fill="both", expand=True)
+
+        self.calendar_frame = tk.Frame(self.main_frame)
+        self.calendar_frame.pack(side="left", fill="both", expand=True)
+        self.grid_frame = tk.Frame(self.calendar_frame)
+        self.grid_frame.pack(padx=0, pady=10, fill="both", expand=True)
 
         for col in range(8):
             self.grid_frame.grid_columnconfigure(col, weight=1, uniform = "day") 
         
         calendar.setfirstweekday(calendar.SUNDAY)
 
-        self.footer = tk.Frame(root)
-        self.footer.pack(fill="x", padx=10, pady=(0, 10))
-        self.stats_lbl = tk.Label(
-            self.footer,
+        self.stats_panel = tk.Frame(self.calendar_frame)
+        self.stats_panel.pack(fill="x", padx=10, pady=(0, 6))
+        self.stats_panel.pack_configure(before=self.grid_frame)
+        stats_heading = tk.Frame(self.stats_panel)
+        stats_heading.pack(fill="x", pady=(0, 3))
+        self.stats_period_lbl = tk.Label(
+            stats_heading,
             text="",
-            font=("Arial", 11),
+            font=("Arial", 9, "bold"),
             anchor="w",
         )
-        self.stats_lbl.pack(side="left")
-        tk.Button(
-            self.footer,
-            text="Graph",
-            command=self.show_graph,
-        ).pack(side="right", padx=(0, 6))
-        tk.Button(
-            self.footer,
-            text="Stats",
-            command=self.show_stats,
-        ).pack(side="right", padx=(0, 6))
+        self.stats_period_lbl.pack(side="left")
+        self.stats_scope = tk.StringVar(value="month")
+        tk.Radiobutton(
+            stats_heading,
+            text="All Time",
+            variable=self.stats_scope,
+            value="all",
+            command=self.update_stats,
+        ).pack(side="right")
+        tk.Radiobutton(
+            stats_heading,
+            text="Month",
+            variable=self.stats_scope,
+            value="month",
+            command=self.update_stats,
+        ).pack(side="right")
+
+        self.stats_cells = []
+        stats_grid = tk.Frame(self.stats_panel)
+        stats_grid.pack(fill="x")
+        for column in range(7):
+            stats_grid.grid_columnconfigure(column, weight=1, uniform="stats")
+        for index in range(13):
+            cell = tk.Label(
+                stats_grid,
+                text="",
+                font=("Arial", 8),
+                justify="center",
+                wraplength=115,
+                relief="groove",
+                padx=3,
+                pady=3,
+            )
+            cell.grid(
+                row=index // 7,
+                column=index % 7,
+                sticky="nsew",
+                padx=1,
+                pady=1,
+            )
+            self.stats_cells.append(cell)
+
+        self.footer = tk.Frame(root)
+        self.footer.pack(fill="x", padx=10, pady=(0, 10))
         tk.Button(
             self.footer,
             text="Export",
@@ -237,12 +326,11 @@ class PnLCalendar:
             command=self.prompt_robinhood_trade,
         ).pack(side="right")
         self.day_font = ("Arial", 10)
+        self.dark_mode = darkdetect.isDark()
         self.render_calendar() # Render the calendar for the current month
         # This will update the theme in real time if you change between dark/light mode when the program i running.
-        self.dark_mode = darkdetect.isDark()
         self.root.after(1000, self.check_theme)
         self.grid_frame.bind("<Configure>", self.on_resize)
-        tk.Button(self.footer, text="Monthly Summary", command=self.show_monthly_breakdown,).pack(side="right", padx=(0, 6))
 
     def load_data(self):        # Load P&L data from JSON file if it exists
         if not os.path.exists(DATA_FILE):
@@ -463,7 +551,8 @@ class PnLCalendar:
             wtotal_lbl.pack(expand=True)
             self.pnl_labels.append(wtotal_lbl)
 
-        self.update_stats()   
+        self.update_stats()
+        self.update_graph()
 
     def edit_day(self, day):    # Edit the P&L, notes, and tags for a day
         key = self.key_for(self.cur_year, self.cur_month, day)
@@ -568,20 +657,54 @@ class PnLCalendar:
         if not webbrowser.open(chart_url):
             messagebox.showerror("Could not open chart", "Your default browser could not be opened.", parent=parent)
 
-    def update_stats(self):     # Update the statistics label with the win rate and average P&L for the current month
+    def update_stats(self):
         prefix = f"{self.cur_year}-{self.cur_month:02d}"
-        month_vals = [v for k, v in self.data.items() if k.startswith(prefix)]
-
-        if not month_vals:  # If there are no trades logged for the current month display a message indicating that no trades have been logged yet
-            self.stats_lbl.config(text="No trades logged yet")
+        is_all_time = self.stats_scope.get() == "all"
+        self.stats_period_lbl.config(
+            text="All-time stats" if is_all_time else f"{self.month_title()} stats"
+        )
+        items = [
+            (key, value)
+            for key, value in self.data.items()
+            if is_all_time or key.startswith(prefix)
+        ]
+        stats = compute_stats(items)
+        for cell in self.stats_cells:
+            cell.config(text="")
+        if stats is None:
+            self.stats_cells[0].config(text="No trades logged for this period")
             return
 
-        wins = len([v for v in month_vals if v > 0])    # Count the number of winning trades for the current month
-        win_rate = wins / len(month_vals) * 100         # Calculate the win rate as a percentage of winning trades to total trades for the current month
-        avg = sum(month_vals) / len(month_vals)         # Calculate the average P&L for the current month by summing all P&L values and dividing by the total number of trades
-        total = sum(month_vals) # Calculate the total P&L for the current month by summing all P&L values
+        streak = stats["current_streak"]
+        if streak > 0:
+            current_streak = f"{streak} win{'s' if streak != 1 else ''}"
+        elif streak < 0:
+            current_streak = f"{-streak} loss{'es' if streak != -1 else ''}"
+        else:
+            current_streak = "none"
 
-        self.stats_lbl.config(text=f"Win rate: {win_rate:.1f}%   Avg: {fmt_money(avg, 2)}   Total: {fmt_money(total, 2)}")  # Update the statistics label with the calculated win rate and average P&L for the current month
+        profit_factor = (
+            f"{stats['profit_factor']:.2f}"
+            if stats["profit_factor"] is not None
+            else "n/a"
+        )
+        values = [
+            ("Trading days", str(stats["days"])),
+            ("Total P&L", fmt_money(stats["total"], 2)),
+            ("Win rate", f"{stats['win_rate']:.1f}%"),
+            ("Avg day", fmt_money(stats["avg_day"], 2)),
+            ("Avg win", fmt_money(stats["avg_win"], 2)),
+            ("Avg loss", fmt_money(stats["avg_loss"], 2)),
+            ("Profit factor", profit_factor),
+            ("Best day", f"{fmt_money(stats['best'][1], 2)} ({stats['best'][0]})"),
+            ("Worst day", f"{fmt_money(stats['worst'][1], 2)} ({stats['worst'][0]})"),
+            ("Current streak", current_streak),
+            ("Longest win streak", str(stats["best_win_streak"])),
+            ("Longest loss streak", str(stats["best_loss_streak"])),
+            ("Max drawdown", fmt_money(-stats["max_drawdown"], 2)),
+        ]
+        for cell, (label, value) in zip(self.stats_cells, values):
+            cell.config(text=f"{label}\n{value}")
 
     def clear_month(self):
         prefix = f"{self.cur_year}-{self.cur_month:02d}"
@@ -605,6 +728,7 @@ class PnLCalendar:
             self.dark_mode = current_mode
             update_colors()
             self.render_calendar()
+            self.update_graph()
 
         self.root.after(1000, self.check_theme)
         
@@ -643,265 +767,126 @@ class PnLCalendar:
 
         messagebox.showinfo("Exported", f"Saved {len(keys)} days to:\n{path}")
         
-    def show_stats(self):
-        window = tk.Toplevel(self.root)
-        window.title("Trading Stats")
-        window.transient(self.root)
-
-        scope = tk.StringVar(value="month")
-        body = tk.Frame(window, padx=16, pady=12)
-
-        top = tk.Frame(window)
-        top.pack(fill="x", padx=16, pady=(12, 0))
-        tk.Radiobutton(top, text=self.month_title(), variable=scope,
-                       value="month", command=lambda: draw()).pack(side="left")
-        tk.Radiobutton(top, text="All Time", variable=scope,
-                       value="all", command=lambda: draw()).pack(side="left", padx=10)
-        body.pack(fill="both", expand=True)
-
-        def draw():
-            for w in body.winfo_children():
-                w.destroy()
-
-            prefix = f"{self.cur_year}-{self.cur_month:02d}"
-            items = [(k, v) for k, v in self.data.items()
-                     if scope.get() == "all" or k.startswith(prefix)]
-            s = compute_stats(items)
-            if s is None:
-                tk.Label(body, text="No trades logged for this period.").pack()
-                return
-
-            pf = f"{s['profit_factor']:.2f}" if s["profit_factor"] is not None else "n/a"
-            streak = s["current_streak"]
-            if streak > 0:
-                cur = f"{streak} win{'s' if streak != 1 else ''}"
-            elif streak < 0:
-                cur = f"{-streak} loss{'es' if streak != -1 else ''}"
-            else:
-                cur = "none"
-
-            rows = [
-                ("Trading days", str(s["days"])),
-                ("Total P&L", fmt_money(s["total"], 2)),
-                ("Win rate", f"{s['win_rate']:.1f}%"),
-                ("Avg day", fmt_money(s["avg_day"], 2)),
-                ("Avg win", fmt_money(s["avg_win"], 2)),
-                ("Avg loss", fmt_money(s["avg_loss"], 2)),
-                ("Profit factor", pf),
-                ("Best day", f"{fmt_money(s['best'][1], 2)}  ({s['best'][0]})"),
-                ("Worst day", f"{fmt_money(s['worst'][1], 2)}  ({s['worst'][0]})"),
-                ("Current streak", cur),
-                ("Longest win streak", str(s["best_win_streak"])),
-                ("Longest loss streak", str(s["best_loss_streak"])),
-                ("Max drawdown", fmt_money(-s["max_drawdown"], 2)),
-            ]
-            for i, (label, value) in enumerate(rows):
-                tk.Label(body, text=label, anchor="w").grid(row=i, column=0, sticky="w", pady=2)
-                tk.Label(body, text=value, anchor="e", font=("Arial", 11, "bold")
-                         ).grid(row=i, column=1, sticky="e", padx=(24, 0), pady=2)
-            body.grid_columnconfigure(1, weight=1)
-
-        draw()
-        window.bind("<Escape>", lambda _e: window.destroy())  
-        
-    def show_graph(self):
-        window = tk.Toplevel(self.root)
-        window.title("P&L Graph")
-        window.geometry("820x480")
-
-        view = tk.StringVar(value="curve")
-        scope = tk.StringVar(value="month")
-
-        controls = tk.Frame(window)
-        controls.pack(fill="x", padx=10, pady=(8, 0))
-        tk.Radiobutton(controls, text="Equity Curve", variable=view,
-                       value="curve", command=lambda: draw()).pack(side="left")
-        tk.Radiobutton(controls, text="Daily P&L", variable=view,
-                       value="bars", command=lambda: draw()).pack(side="left", padx=(0, 20))
-        tk.Radiobutton(controls, text=self.month_title(), variable=scope,
-                       value="month", command=lambda: draw()).pack(side="left")
-        tk.Radiobutton(controls, text="All Time", variable=scope,
-                       value="all", command=lambda: draw()).pack(side="left")
-
-        fig = Figure(figsize=(8, 4), dpi=100)
-        ax = fig.add_subplot(111)
-        canvas = FigureCanvasTkAgg(fig, master=window)
-        canvas.get_tk_widget().pack(fill="both", expand=True)
-
-        def draw():
-            ax.clear()
-            prefix = f"{self.cur_year}-{self.cur_month:02d}"
-            items = sorted(
-                (datetime.strptime(k, "%Y-%m-%d"), v)
-                for k, v in self.data.items()
-                if scope.get() == "all" or k.startswith(prefix)
-            )
-
-            if not items:
-                ax.text(0.5, 0.5, "No trades logged for this period",
-                        ha="center", va="center", transform=ax.transAxes)
-                canvas.draw_idle()
-                return
-
-            dates = [d for d, _ in items]
-            vals = [v for _, v in items]
-            period = self.month_title() if scope.get() == "month" else "All Time"
-
-            if view.get() == "curve":
-                cum, total = [], 0
-                for v in vals:
-                    total += v
-                    cum.append(total)
-                line_color = COLOR_WIN_STRONG if cum[-1] >= 0 else COLOR_LOSS_STRONG
-                ax.plot(dates, cum, color=line_color, linewidth=2, marker="o", markersize=4)
-                ax.fill_between(dates, cum, 0, where=[c >= 0 for c in cum],
-                                color=COLOR_WIN_STRONG, alpha=0.2, interpolate=True)
-                ax.fill_between(dates, cum, 0, where=[c < 0 for c in cum],
-                                color=COLOR_LOSS_STRONG, alpha=0.2, interpolate=True)
-                ax.set_title(f"Equity Curve - {period}  ({fmt_money(cum[-1])})")
-                ax.set_ylabel("Cumulative P&L")
-            else:
-                ax.bar(dates, vals, width=0.8,
-                       color=[COLOR_WIN_STRONG if v > 0 else COLOR_LOSS_STRONG for v in vals])
-                ax.set_title(f"Daily P&L - {period}")
-                ax.set_ylabel("P&L")
-
-            ax.axhline(0, color="black", linewidth=0.8)
-            ax.grid(alpha=0.25)
-            ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: fmt_money(x)))
-            ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %d"))
-            fig.autofmt_xdate()
-            fig.tight_layout()
-            canvas.draw_idle()
-
-        draw()
-    def show_monthly_breakdown(self):
+    def update_graph(self):
+        ax = self.graph_axis
+        fig = self.graph_figure
+        ax.clear()
+        dark = self.dark_mode
+        panel_color = "#252525" if dark else "#ffffff"
+        text_color = "#eeeeee" if dark else "#222222"
+        grid_color = "#777777" if dark else "#999999"
+        fig.set_facecolor(panel_color)
+        ax.set_facecolor(panel_color)
+        ax.tick_params(axis="both", colors=text_color, labelsize=8)
+        ax.xaxis.label.set_color(text_color)
+        ax.yaxis.label.set_color(text_color)
+        ax.title.set_color(text_color)
         prefix = f"{self.cur_year}-{self.cur_month:02d}"
-        month_data = sorted(
-            (int(key.split("-")[2]), value)
+        items = sorted(
+            (datetime.strptime(key, "%Y-%m-%d"), value)
             for key, value in self.data.items()
-            if key.startswith(prefix)
+            if self.graph_scope.get() == "all" or key.startswith(prefix)
         )
-        if not month_data:
-            messagebox.showinfo("Info", "No trades logged for this month.")
-            return
 
-        breakdown_window = tk.Toplevel(self.root)
-        breakdown_window.title(f"Monthly Breakdown - {self.month_title()}")
-
-        tree = ttk.Treeview(breakdown_window, columns=("Day", "P&L"), show="headings")
-        tree.heading("Day", text="Day")
-        tree.heading("P&L", text="P&L ($)")
-        tree.column("Day", width=100, anchor="center")
-        tree.column("P&L", width=100, anchor="center")
-
-        for day, value in month_data:
-            tree.insert("", "end", values=(day, fmt_money(value)))
-
-        tree.pack(fill=tk.BOTH, expand=True)        
-        prefix = f"{self.cur_year}-{self.cur_month:02d}"
-
-        # Group monthly profits and losses by ticker
-        profits = {}
-        losses = {}
-
-        for key, value in self.data.items():
-            if key.startswith(prefix):
-                details = self.day_details.get(key, {})
-                ticker = details.get("ticker", "").strip().upper()
-
-                # Put days without a ticker into their own category
-                if not ticker:
-                    ticker = "Unassigned"
-
-                if value > 0:
-                    profits[ticker] = profits.get(ticker, 0) + value
-                elif value < 0:
-                    losses[ticker] = losses.get(ticker, 0) + abs(value)
-
-        # Check whether there is anything to display
-        if not profits and not losses:
-            messagebox.showinfo(
-                "Info",
-                "No profits or losses recorded for this month."
+        if not items:
+            ax.text(
+                0.5,
+                0.5,
+                "No trades logged for this period",
+                ha="center",
+                va="center",
+                transform=ax.transAxes,
+                color=text_color,
             )
+            self.graph_canvas.draw_idle()
             return
 
-        # Create the chart window
-        graph_window = tk.Toplevel(self.root)
-        graph_window.title(
-            f"Monthly Breakdown - {self.month_title()}"
-        )
-        graph_window.geometry("1000x550")
+        dates = [day for day, _ in items]
+        values = [value for _, value in items]
+        period = self.month_title() if self.graph_scope.get() == "month" else "All Time"
 
-        # Match the chart background to the current theme
-        bg_color = "#2b2b2b" if self.dark_mode else "#ffffff"
-        text_color = "#ffffff" if self.dark_mode else "#000000"
-
-        fig, (profit_ax, loss_ax) = plt.subplots(
-            1, 2, figsize=(11, 5), facecolor=bg_color
-        )
-
-        fig.suptitle(
-            f"Monthly P&L Breakdown - {self.month_title()}",
-            color=text_color,
-            fontsize=14,
-        )
-
-        def draw_pie(ax, grouped_data, title):
-            ax.set_facecolor(bg_color)
-            ax.set_title(title, color=text_color)
-
-            if not grouped_data:
-                ax.text(
-                    0.5, 0.5,
-                    "No data recorded",
-                    ha="center",
-                    va="center",
-                    color=text_color,
-                    transform=ax.transAxes,
-                )
-                return
-
-            tickers = list(grouped_data.keys())
-            values = list(grouped_data.values())
-
-            colors = [
-                plt.get_cmap("tab20")(i % 20)
-                for i in range(len(tickers))
-            ]
-
-            wedges, _, _ = ax.pie(
+        if self.graph_view.get() == "curve":
+            cumulative, total = [], 0
+            for value in values:
+                total += value
+                cumulative.append(total)
+            line_color = COLOR_WIN_STRONG if cumulative[-1] >= 0 else COLOR_LOSS_STRONG
+            ax.plot(dates, cumulative, color=line_color, linewidth=2, marker="o", markersize=3)
+            ax.fill_between(
+                dates,
+                cumulative,
+                0,
+                where=[value >= 0 for value in cumulative],
+                color=COLOR_WIN_STRONG,
+                alpha=0.2,
+                interpolate=True,
+            )
+            ax.fill_between(
+                dates,
+                cumulative,
+                0,
+                where=[value < 0 for value in cumulative],
+                color=COLOR_LOSS_STRONG,
+                alpha=0.2,
+                interpolate=True,
+            )
+            ax.set_title(
+                f"Equity Curve - {period} ({fmt_money(cumulative[-1])})",
+                fontsize=10,
+                pad=10,
+            )
+            ax.set_ylabel("Cumulative P&L")
+        else:
+            ax.bar(
+                dates,
                 values,
-                colors=colors,
-                autopct="%1.1f%%",
-                startangle=90,
-                pctdistance=0.75,
-                wedgeprops={"width": 0.45},
+                width=0.8,
+                color=[
+                    COLOR_WIN_STRONG if value > 0 else COLOR_LOSS_STRONG
+                    for value in values
+                ],
             )
+            ax.set_title(f"Daily P&L - {period}", fontsize=10, pad=10)
+            ax.set_ylabel("P&L")
 
-            legend_labels = [
-                f"{ticker}: {fmt_money(value, 2)}"
-                for ticker, value in grouped_data.items()
-            ]
-
-            ax.legend(
-                wedges,
-                legend_labels,
-                loc="lower center",
-                bbox_to_anchor=(0.5, -0.15),
-                fontsize=8,
+        if self.graph_scope.get() == "month":
+            month_start = datetime(self.cur_year, self.cur_month, 1)
+            month_end = datetime(
+                self.cur_year,
+                self.cur_month,
+                calendar.monthrange(self.cur_year, self.cur_month)[1],
             )
+            ax.set_xlim(month_start, month_end)
+        elif dates[0] == dates[-1]:
+            ax.set_xlim(dates[0] - timedelta(days=3), dates[0] + timedelta(days=3))
 
-        draw_pie(profit_ax, profits, "Profits by Company")
-        draw_pie(loss_ax, losses, "Losses by Company")
-
-        fig.tight_layout(rect=[0, 0.08, 1, 0.92])
-
-        canvas = FigureCanvasTkAgg(fig, master=graph_window)
-        canvas.draw()
-        canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
-
+        for spine in ax.spines.values():
+            spine.set_color(grid_color)
+        ax.axhline(0, color=grid_color, linewidth=0.8)
+        ax.grid(axis="y", alpha=0.25, color=grid_color)
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: fmt_money(value)))
+        if self.graph_scope.get() == "month":
+            date_locator = mdates.DayLocator(interval=7)
+        else:
+            day_span = max(1, (dates[-1] - dates[0]).days)
+            if day_span <= 45:
+                date_locator = mdates.DayLocator(interval=max(1, (day_span + 5) // 6))
+            elif day_span < 365:
+                month_span = (
+                    (dates[-1].year - dates[0].year) * 12
+                    + dates[-1].month
+                    - dates[0].month
+                    + 1
+                )
+                date_locator = mdates.MonthLocator(interval=max(1, (month_span + 5) // 6))
+            else:
+                year_span = dates[-1].year - dates[0].year + 1
+                date_locator = mdates.YearLocator(base=max(1, (year_span + 5) // 6))
+        ax.xaxis.set_major_locator(date_locator)
+        ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(date_locator))
+        fig.autofmt_xdate()
+        fig.tight_layout(pad=1.4)
+        self.graph_canvas.draw_idle()
 if __name__ == "__main__":  # Run the P&L Calendar application
     root = tk.Tk()
     app = PnLCalendar(root)
