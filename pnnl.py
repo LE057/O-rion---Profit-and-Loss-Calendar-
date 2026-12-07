@@ -5,6 +5,7 @@ import calendar
 import json
 import csv
 import os
+import copy
 from urllib.parse import quote
 import webbrowser
 import darkdetect
@@ -184,6 +185,9 @@ class PnLCalendar:
         self.day_details = {}
         self.load_data()    # Load existing P&L data from JSON file
 
+        self.undo_stack = []
+        self.root.bind("<Control-z>", lambda e: self.undo())
+        self.root.bind("<Command-z>", lambda e: self.undo())
         self.header = tk.Frame(root)    # Build the header with month navigation buttons
         self.header.pack(fill="x", pady=8)     
         tk.Button(self.header, text="<", command=self.prev_month).pack(side="left", padx=10)
@@ -315,11 +319,13 @@ class PnLCalendar:
 
         self.footer = tk.Frame(root)
         self.footer.pack(fill="x", padx=10, pady=(0, 10))
+        tk.Button(self.footer, text="Undo", command=self.undo).pack(side="left")
         tk.Button(
             self.footer,
             text="Export",
             command=self.export_csv,
         ).pack(side="right", padx=(0, 6))
+        tk.Button(self.footer, text="Import", command=self.import_csv).pack(side="right", padx=(0, 6))
         tk.Button(
             self.footer,
             text="Trade",
@@ -589,12 +595,16 @@ class PnLCalendar:
 
         def save_day():
             pnl_value = pnl_entry.get().strip()
+            new_pnl = None
             if pnl_value:
                 try:
-                    self.data[key] = float(pnl_value)
+                    new_pnl = float(pnl_value)
                 except ValueError:
                     messagebox.showerror("Error", "Enter a number please", parent=window)
                     return
+            self.push_undo()
+            if new_pnl is not None:
+                self.data[key] = new_pnl
             else:
                 self.data.pop(key, None)
 
@@ -706,6 +716,23 @@ class PnLCalendar:
         for cell, (label, value) in zip(self.stats_cells, values):
             cell.config(text=f"{label}\n{value}")
 
+    def push_undo(self):
+        self.undo_stack.append((copy.deepcopy(self.data), copy.deepcopy(self.day_details)))
+        del self.undo_stack[:-20]   # keep the last 20
+
+    def undo(self):
+        if not self.undo_stack:
+            messagebox.showinfo("Undo", "Nothing to undo.")
+            return
+        self.data, self.day_details = self.undo_stack.pop()
+        self.save_data()
+        self.render_calendar()
+
+    def backup_data(self):
+        if os.path.exists(DATA_FILE):
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            shutil.copy2(DATA_FILE, f"{DATA_FILE}.{stamp}.bak")
+
     def clear_month(self):
         prefix = f"{self.cur_year}-{self.cur_month:02d}"
         keys_to_delete = {
@@ -716,6 +743,8 @@ class PnLCalendar:
             return
         confirm = messagebox.askyesno("Confirm", f"Are you sure you want to clear all trades for {self.month_title()}?")
         if confirm:
+            self.backup_data()
+            self.push_undo()
             for k in keys_to_delete:
                 self.data.pop(k, None)
                 self.day_details.pop(k, None)
@@ -766,6 +795,54 @@ class PnLCalendar:
             return
 
         messagebox.showinfo("Exported", f"Saved {len(keys)} days to:\n{path}")
+        
+    def import_csv(self):
+        path = filedialog.askopenfilename(
+            parent=self.root, title="Import P&L from CSV",
+            filetypes=[("CSV files", "*.csv")],
+        )
+        if not path:
+            return
+        new_data, new_details, skipped = {}, {}, 0
+        try:
+            with open(path, newline="", encoding="utf-8-sig") as f:
+                for row in csv.DictReader(f):
+                    try:
+                        key = datetime.strptime((row.get("Date") or "").strip(), "%Y-%m-%d").strftime("%Y-%m-%d")
+                    except ValueError:
+                        skipped += 1
+                        continue
+                    pnl = (row.get("P&L") or "").strip().replace("$", "").replace(",", "")
+                    if pnl:
+                        try:
+                            new_data[key] = float(pnl)
+                        except ValueError:
+                            skipped += 1
+                            continue
+                    ticker = (row.get("Ticker") or "").strip()
+                    tags = (row.get("Tags") or "").strip()
+                    notes = (row.get("Notes") or "").strip()
+                    if ticker or tags or notes:
+                        new_details[key] = {"notes": notes, "tags": tags, "ticker": ticker}
+        except (OSError, csv.Error) as e:
+            messagebox.showerror("Import failed", f"Couldn't read the file:\n{e}")
+            return
+
+        if not new_data and not new_details:
+            messagebox.showinfo("Import", "No valid rows found.")
+            return
+        if not messagebox.askyesno(
+            "Confirm import",
+            f"Import {len(set(new_data) | set(new_details))} days"
+            f"{f' ({skipped} bad rows skipped)' if skipped else ''}?\n"
+            "Existing days with the same date will be overwritten."):
+            return
+
+        self.push_undo()
+        self.data.update(new_data)
+        self.day_details.update(new_details)
+        self.save_data()
+        self.render_calendar()  
         
     def update_graph(self):
         ax = self.graph_axis
